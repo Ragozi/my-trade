@@ -6,6 +6,7 @@ can report running/stopped and last-cycle metadata across restarts.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -54,6 +55,53 @@ def _is_alive(pid: int) -> bool:
     return True
 
 
+def _cmdline_is_paper_bot(cmdline: str) -> bool:
+    normalized = cmdline.replace("\\", "/")
+    return "scripts.paper_trade" in normalized or "scripts/paper_trade.py" in normalized
+
+
+def _proc_cmdline(pid: int) -> str:
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return ""
+    return raw.replace(b"\0", b" ").decode("utf-8", errors="replace")
+
+
+def _proc_cwd_matches_repo(pid: int) -> bool:
+    try:
+        cwd = Path(os.readlink(f"/proc/{pid}/cwd")).resolve()
+    except OSError:
+        return False
+    return cwd == _repo_root()
+
+
+def _windows_cmdline_for_pid(pid: int) -> str:
+    script = (
+        "$p = Get-CimInstance Win32_Process -Filter \"ProcessId="
+        f"{pid}\"; if ($p) {{ $p.CommandLine }}"
+    )
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return ""
+    return out.stdout.strip()
+
+
+def _is_paper_bot_pid(pid: int) -> bool:
+    """Return True only for a live paper runner owned by this checkout."""
+    if not _is_alive(pid):
+        return False
+    if sys.platform == "win32":
+        return _cmdline_is_paper_bot(_windows_cmdline_for_pid(pid))
+    return _cmdline_is_paper_bot(_proc_cmdline(pid)) and _proc_cwd_matches_repo(pid)
+
+
 def read_status_file(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
@@ -80,7 +128,7 @@ def get_bot_status(log_dir: str) -> BotStatus:
     if pid_file.exists():
         try:
             pid = int(pid_file.read_text(encoding="utf-8").strip())
-            running = _is_alive(pid)
+            running = _is_paper_bot_pid(pid)
         except ValueError:
             pid = None
     if pid is not None and not running:
@@ -111,7 +159,8 @@ def _enumerate_paper_bot_pids() -> list[int]:
             text=True,
             check=False,
         )
-        return [int(line.strip()) for line in out.stdout.splitlines() if line.strip().isdigit()]
+        pids = [int(line.strip()) for line in out.stdout.splitlines() if line.strip().isdigit()]
+        return [pid for pid in pids if _is_paper_bot_pid(pid)]
     try:
         out = subprocess.run(
             ["pgrep", "-f", "scripts.paper_trade"],
@@ -119,7 +168,8 @@ def _enumerate_paper_bot_pids() -> list[int]:
             text=True,
             check=False,
         )
-        return [int(x) for x in out.stdout.split() if x.strip().isdigit()]
+        pids = [int(x) for x in out.stdout.split() if x.strip().isdigit()]
+        return [pid for pid in pids if _is_paper_bot_pid(pid)]
     except FileNotFoundError:
         return []
 
@@ -132,10 +182,8 @@ def _kill_pid(pid: int) -> None:
             capture_output=True,
         )
     else:
-        try:
+        with contextlib.suppress(OSError):
             os.kill(pid, 15)
-        except OSError:
-            pass
 
 
 def stop_all_paper_bots(log_dir: str) -> list[int]:
@@ -149,7 +197,7 @@ def stop_all_paper_bots(log_dir: str) -> list[int]:
     if pid_file.exists():
         try:
             pid = int(pid_file.read_text(encoding="utf-8").strip())
-            if pid not in stopped:
+            if pid not in stopped and _is_paper_bot_pid(pid):
                 _kill_pid(pid)
                 stopped.append(pid)
         except ValueError:
