@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -239,6 +238,30 @@ def test_note_proposals_skips_zero_confidence_avoid(tmp_path: Path) -> None:
     assert store.stance_for_symbol("NVDA") is None
     assert store.stance_for_symbol("ABCD") is not None
     assert store.stance_for_symbol("ABCD").action is TradeAction.LONG
+
+
+def test_note_proposals_prefers_veto_for_duplicate_symbol(tmp_path: Path) -> None:
+    store = ResearchMemoryStore(tmp_path / "mem.json")
+    store.note_proposals(
+        (
+            TradeIdea(
+                symbol="GME",
+                action=TradeAction.AVOID,
+                confidence=0.88,
+                thesis="Crowded gap likely to fade",
+            ),
+            TradeIdea(
+                symbol="GME",
+                action=TradeAction.LONG,
+                confidence=0.62,
+                thesis="Momentum breakout",
+            ),
+        )
+    )
+    stance = store.stance_for_symbol("GME")
+    assert stance is not None
+    assert stance.action is TradeAction.AVOID
+    assert "fade" in stance.thesis
 
 
 def test_clear_stance(tmp_path: Path) -> None:

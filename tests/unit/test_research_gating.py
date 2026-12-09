@@ -4,16 +4,20 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from my_trade.core.execution import ExecutionOutcome, ExecutionStatus
+from my_trade.core.models import OrderSide
 from my_trade.core.monitoring.models import ActionKind
 from my_trade.core.monitoring.orchestrator import TradingOrchestrator
 from my_trade.core.monitoring.store import DailyStateStore
-from my_trade.core.execution import ExecutionOutcome, ExecutionStatus
 from my_trade.core.risk import RiskLimits
 from my_trade.core.strategy.models import ScanEvaluation, Signal
-from my_trade.core.models import OrderSide
 from my_trade.research.advisor import ResearchAdvisor, ResearchConfig
 from my_trade.research.client import MockClaudeResearchClient
-from my_trade.research.gating import allows_entry_with_gates, research_veto_reason
+from my_trade.research.gating import (
+    allows_entry_with_gates,
+    idea_for_symbol,
+    research_veto_reason,
+)
 from my_trade.research.models import ClaudeProposal, InstrumentType, TradeAction, TradeIdea
 from my_trade.research.rate_limit import ResearchRateLimiter
 
@@ -55,6 +59,58 @@ def test_research_hold_allowed_when_block_disabled() -> None:
         block_hold=False,
         require_long_approval=False,
     )
+
+
+def test_duplicate_symbol_ideas_prefer_veto_over_later_long() -> None:
+    proposal = ClaudeProposal(
+        ideas=(
+            TradeIdea(
+                symbol="GME",
+                action=TradeAction.AVOID,
+                confidence=0.88,
+                thesis="Crowded gap likely to fade",
+            ),
+            TradeIdea(
+                symbol="GME",
+                action=TradeAction.LONG,
+                confidence=0.62,
+                thesis="Momentum breakout",
+            ),
+        )
+    )
+
+    assert idea_for_symbol(proposal, "GME").action is TradeAction.AVOID
+    reason = research_veto_reason(
+        proposal,
+        "GME",
+        min_confidence=0.55,
+        block_avoid=True,
+        block_hold=True,
+        require_long_approval=False,
+    )
+    assert reason is not None
+    assert "avoid" in reason
+
+
+def test_duplicate_symbol_ideas_prefer_later_veto_over_first_long() -> None:
+    proposal = ClaudeProposal(
+        ideas=(
+            TradeIdea(
+                symbol="GME",
+                action=TradeAction.LONG,
+                confidence=0.90,
+                thesis="Momentum breakout",
+            ),
+            TradeIdea(
+                symbol="GME",
+                action=TradeAction.HOLD,
+                confidence=0.70,
+                thesis="Wait for confirmation",
+            ),
+        )
+    )
+
+    assert idea_for_symbol(proposal, "GME").action is TradeAction.HOLD
 
 
 def test_low_confidence_avoid_blocked_with_entry_veto_threshold() -> None:
@@ -137,7 +193,6 @@ def test_weak_sticky_avoid_is_ignored() -> None:
 
 
 def test_sticky_not_used_when_fresh_proposal_overrides() -> None:
-    skipped = ClaudeProposal(skipped=True, skip_reason="daily budget exhausted")
     sticky = TradeIdea(
         symbol="AAPL",
         action=TradeAction.AVOID,
