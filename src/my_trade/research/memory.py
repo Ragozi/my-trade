@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from my_trade.observability.journal import Journal
+from my_trade.research.gating import preferred_idea
 from my_trade.research.history import (
     all_closed_trades_from_events,
     compute_performance,
@@ -97,13 +98,19 @@ class ResearchMemoryStore:
         Skip zero-confidence avoid/hold — those are noise (or failed-model
         fallbacks) and must not sticky-block entries for the rest of the day.
         """
+        by_symbol: dict[str, list[TradeIdea]] = {}
         for idea in ideas:
             sym = idea.symbol.upper()
             if idea.action.value in ("avoid", "hold") and idea.confidence <= 0.0:
                 continue
-            self._stance_by_symbol[sym] = idea
-            if idea.thesis:
-                self._thesis_by_symbol[sym] = idea.thesis
+            by_symbol.setdefault(sym, []).append(idea)
+        for sym, candidates in by_symbol.items():
+            selected = preferred_idea(candidates)
+            if selected is None:
+                continue
+            self._stance_by_symbol[sym] = selected
+            if selected.thesis:
+                self._thesis_by_symbol[sym] = selected.thesis
         self._save()
 
     def clear_stance(self, symbol: str | None = None) -> None:
