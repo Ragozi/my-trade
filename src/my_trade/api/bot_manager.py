@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -132,10 +133,8 @@ def _kill_pid(pid: int) -> None:
             capture_output=True,
         )
     else:
-        try:
+        with suppress(OSError):
             os.kill(pid, 15)
-        except OSError:
-            pass
 
 
 def stop_all_paper_bots(log_dir: str) -> list[int]:
@@ -191,21 +190,12 @@ def start_bot(log_dir: str) -> tuple[bool, str]:
 
 
 def stop_bot(log_dir: str) -> tuple[bool, str]:
-    current = get_bot_status(log_dir)
-    if not current.running or current.pid is None:
-        pid_path(log_dir).unlink(missing_ok=True)
+    stopped = stop_all_paper_bots(log_dir)
+    if not stopped:
         return True, "Bot was not running"
-    pid = current.pid
-    if sys.platform == "win32":
-        subprocess.run(
-            ["taskkill", "/PID", str(pid), "/T", "/F"],
-            check=False,
-            capture_output=True,
-        )
-    else:
-        os.kill(pid, 15)
-    pid_path(log_dir).unlink(missing_ok=True)
-    return True, f"Bot stopped (pid {pid})"
+    if len(stopped) == 1:
+        return True, f"Bot stopped (pid {stopped[0]})"
+    return True, f"Bot stopped ({len(stopped)} processes: {', '.join(map(str, stopped))})"
 
 
 def tail_log(log_dir: str, n: int = 100) -> list[str]:
