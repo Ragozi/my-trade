@@ -242,10 +242,10 @@ class TradingOrchestrator:
         # Daily rollover + peak tracking, persisted before any decision.
         prev_day = self._state.trading_day
         today = when.date()
+        rolled_new_day = prev_day != today and prev_day != date(1970, 1, 1)
         if (
             self._trade_knowledge is not None
-            and prev_day != today
-            and prev_day != date(1970, 1, 1)
+            and rolled_new_day
         ):
             pre_rollover = build_account_state(
                 snapshot,
@@ -259,6 +259,9 @@ class TradingOrchestrator:
                 equity=pre_rollover.equity,
                 day_pnl=pre_rollover.realized_day_pnl,
             )
+        if rolled_new_day and self._memory is not None:
+            self._memory.clear_stance()
+            self._log.info("cleared sticky research stance cache for new trading day")
 
         state = rollover_if_new_day(
             self._state,
