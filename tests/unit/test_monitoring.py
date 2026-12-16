@@ -155,6 +155,17 @@ class FakeAccount:
         return self._snap
 
 
+class FakeMemory:
+    def __init__(self) -> None:
+        self.clear_calls = 0
+
+    def clear_stance(self, symbol: str | None = None) -> None:
+        self.clear_calls += 1
+
+    def stance_for_symbol(self, symbol: str) -> None:
+        return None
+
+
 class RecordingBroker:
     """Minimal real BrokerClient for end-to-end risk-gate tests."""
 
@@ -440,6 +451,30 @@ class TestOrchestrator:
         assert result.halted is True
         assert result.halt_reason is HaltReason.DAILY_PROFIT_TARGET
         assert executor.entries == []
+
+    def test_new_trading_day_clears_sticky_research_stances(self, tmp_path: Path) -> None:
+        store = DailyStateStore(tmp_path / "daily_state.json")
+        store.save(
+            DailyState(
+                trading_day=date(2026, 6, 17),
+                start_of_day_equity=12_000.0,
+                peak_equity=12_000.0,
+            )
+        )
+        memory = FakeMemory()
+        orch = TradingOrchestrator(
+            data=FakeData(),  # type: ignore[arg-type]
+            strategy=FakeStrategy(entry=None),
+            execution=FakeExecutor(),  # type: ignore[arg-type]
+            account=FakeAccount(snapshot()),  # type: ignore[arg-type]
+            store=store,
+            limits=limits(),
+            symbols=(SYMBOL,),
+            research_memory=memory,  # type: ignore[arg-type]
+            clock=lambda: NOW,
+        )
+        orch.run_cycle(NOW)
+        assert memory.clear_calls == 1
 
     def test_exit_path_closes_position(self, tmp_path: Path) -> None:
         store = DailyStateStore(tmp_path / "daily_state.json")
