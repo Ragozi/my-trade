@@ -136,6 +136,8 @@ class OrderResult:
     status: OrderStatus
     order_id: str | None = None
     symbol: str = ""
+    side: OrderSide | None = None
+    order_type: OrderType | None = None
     filled_qty: float = 0.0
     filled_avg_price: float | None = None
     submitted_at: datetime | None = None

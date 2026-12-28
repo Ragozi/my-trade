@@ -368,6 +368,27 @@ class TestExecuteEntry:
         assert broker.cancelled == ["stop-1"]
         assert broker.closed == ["MSFT"]
 
+    def test_close_position_preserves_pending_market_exit(self) -> None:
+        broker = FakeBroker(
+            open_orders=[
+                OrderResult(
+                    client_order_id="broker-close",
+                    status=OrderStatus.ACCEPTED,
+                    order_id="close-1",
+                    symbol="MSFT",
+                    side=OrderSide.SELL,
+                    order_type=OrderType.MARKET,
+                ),
+            ]
+        )
+        outcome = make_adapter(broker).close_position("MSFT", now=NOW)
+        assert outcome.status is ExecutionStatus.DUPLICATE
+        assert outcome.submitted is False
+        assert outcome.order is not None
+        assert outcome.order.order_id == "close-1"
+        assert broker.cancelled == []
+        assert broker.closed == []
+
     def test_close_position_waits_after_cancel(self) -> None:
         slept: list[float] = []
         broker = FakeBroker(
