@@ -15,6 +15,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from my_trade.core.models import OrderSide
+
 from .models import (
     BrokerError,
     ExecutionMode,
@@ -41,6 +43,11 @@ _STATUS_MAP: dict[str, OrderStatus] = {
     "replaced": OrderStatus.ACCEPTED,
 }
 
+_ORDER_TYPE_MAP: dict[str, OrderType] = {
+    "market": OrderType.MARKET,
+    "limit": OrderType.LIMIT,
+}
+
 _TRANSIENT_EXCEPTIONS: tuple[type[Exception], ...] = (
     ConnectionError,
     TimeoutError,
@@ -60,6 +67,20 @@ def _opt_float(value: object) -> float | None:
         return float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
+
+
+def _to_order_side(raw_side: object) -> OrderSide | None:
+    key = str(getattr(raw_side, "value", raw_side)).lower()
+    if key == OrderSide.BUY.value:
+        return OrderSide.BUY
+    if key == OrderSide.SELL.value:
+        return OrderSide.SELL
+    return None
+
+
+def _to_order_type(raw_type: object) -> OrderType | None:
+    key = str(getattr(raw_type, "value", raw_type)).lower()
+    return _ORDER_TYPE_MAP.get(key)
 
 
 class AlpacaBrokerClient:
@@ -129,6 +150,10 @@ class AlpacaBrokerClient:
             status=_to_status(getattr(order, "status", None)),
             order_id=str(order.id) if getattr(order, "id", None) is not None else None,
             symbol=str(getattr(order, "symbol", "") or ""),
+            side=_to_order_side(getattr(order, "side", None)),
+            order_type=_to_order_type(
+                getattr(order, "type", None) or getattr(order, "order_type", None)
+            ),
             filled_qty=_opt_float(getattr(order, "filled_qty", 0.0)) or 0.0,
             filled_avg_price=_opt_float(getattr(order, "filled_avg_price", None)),
             submitted_at=datetime.now(UTC),

@@ -19,13 +19,13 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 
+from my_trade.core.models import OrderSide
 from my_trade.core.risk import (
     AccountState,
     RiskLimits,
     TradeRequest,
     evaluate_trade,
 )
-
 from my_trade.data import normalize_symbol
 
 from .broker import BrokerClient
@@ -38,6 +38,7 @@ from .models import (
     ExecutionStatus,
     OrderResult,
     OrderStatus,
+    OrderType,
     TimeInForce,
 )
 from .planner import build_order_request
@@ -189,10 +190,16 @@ class ExecutionAdapter:
         """
         when = now or self._clock()
         client_order_id = make_client_order_id(symbol, OrderIntent.EXIT, when)
-        if (
-            self._cancel_open_orders_for_symbol(symbol) > 0
-            and self._cancel_settle_seconds > 0
-        ):
+        pending_exit, cancelled = self._prepare_for_close(symbol)
+        if pending_exit is not None:
+            return ExecutionOutcome(
+                status=ExecutionStatus.DUPLICATE,
+                client_order_id=client_order_id,
+                submitted=False,
+                order=pending_exit,
+                detail="close order already pending for this symbol",
+            )
+        if cancelled > 0 and self._cancel_settle_seconds > 0:
             self._sleep(self._cancel_settle_seconds)
         try:
             result: OrderResult = with_retries(
@@ -214,26 +221,32 @@ class ExecutionAdapter:
             order=result,
         )
 
-    def _cancel_open_orders_for_symbol(self, symbol: str) -> int:
-        """Best-effort cancel of working orders that block a market close."""
+    def _prepare_for_close(self, symbol: str) -> tuple[OrderResult | None, int]:
+        """Cancel protective orders, but preserve an already-working close order."""
         target = normalize_symbol(symbol)
         cancelled = 0
         try:
             open_orders = self._broker.list_open_orders()
         except BrokerError:
-            return 0
+            return None, 0
         for order in open_orders:
             if not order.order_id:
                 continue
             order_sym = normalize_symbol(order.symbol) if order.symbol else ""
             if order_sym != target:
                 continue
+            if (
+                order.status.is_open
+                and order.side is OrderSide.SELL
+                and order.order_type is OrderType.MARKET
+            ):
+                return order, cancelled
             try:
                 self._broker.cancel_order(order.order_id)
                 cancelled += 1
             except BrokerError:
                 continue
-        return cancelled
+        return None, cancelled
 
     def reconcile(self, client_order_id: str) -> OrderResult | None:
         """Fetch the current broker state for a previously-submitted order."""
